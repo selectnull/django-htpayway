@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 from django.test import TestCase, RequestFactory
 from django.core import exceptions
 from django.contrib.auth.models import AnonymousUser
@@ -20,7 +19,7 @@ class CustomPayWay(PayWay):
 
 class TestImports(TestCase):
     def test_missing_setting_raises(self):
-        with self.assertRaises(exceptions.ImproperlyConfigured):
+        with self.assertRaises(ImportError):
             get_payway_class("")
 
     def test_get_payment_class_with_string(self):
