@@ -20,20 +20,6 @@ def begin_transaction(request: HttpRequest, pgw_data, htpayway_class=None):
     tx.status = "created"
     tx.user = user
 
-    """
-    result.pgw_shop_id = pgw_data['pgw_shop_id']
-    result.pgw_authorization_type = pgw_data['pgw_authorization_type']
-    result.pgw_order_id = pgw_data['pgw_order_id']
-
-    result.pgw_first_name = pgw_data.get('pgw_first_name', ''),
-    result.pgw_last_name = pgw_data.get('pgw_last_name', ''),
-    result.pgw_street = pgw_data.get('pgw_street', ''),
-    result.pgw_city = pgw_data.get('pgw_city', ''),
-    result.pgw_post_code = pgw_data.get('pgw_post_code', ''),
-    result.pgw_country = pgw_data.get('pgw_country', ''),
-    result.pgw_email = pgw_data.get('pgw_email', ''),
-    """
-
     PayWayClass = get_payway_class(htpayway_class)()
     payway_data = PayWayClass.pgw_data()
 
