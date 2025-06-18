@@ -1,14 +1,10 @@
-from htpayway.views import begin, failure, success
-
-try:
-    from django.conf.urls.defaults import patterns, url
-except ImportError:
-    from django.conf.urls import patterns, url
+from django.urls import path
+from . import views
 
 
-urlpatterns = patterns(
-    "",
-    url(r"^begin/(?P<transaction_id>\d+)/$", begin, name="htpayway_begin"),
-    url(r"^success/$", success, name="htpayway_success"),
-    url(r"^failure/$", failure, name="htpayway_failure"),
-)
+app_name = "htpayway"
+urlpatterns = [
+    path("begin/<transaction_id>/", views.begin, name="begin"),
+    path("success/", views.success, name="success"),
+    path("failure/", views.failure, name="failure"),
+]

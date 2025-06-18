@@ -1,59 +1,14 @@
-from django.core import exceptions
+from django.http import HttpRequest
 from django.urls import reverse
-from django.utils.module_loading import import_string
-from django.conf import settings
+from django.shortcuts import render, get_object_or_404
 from decimal import Decimal
-import hashlib
 
 from .models import Transaction
+from .config import get_payway_class
+from .forms import PaymentForm
 
 
-class PayWay(object):
-    pgw_language = ""
-    pgw_authorization_type = "1"
-    pgw_disable_installments = "1"
-    pgw_return_method = "POST"
-    pgw_success_url = None
-    pgw_failure_url = None
-
-    def __init__(self, request=None, **pgw_data):
-        self.request = request
-        for x in pgw_data:
-            if x.startswith("pgw_"):
-                setattr(self, x, pgw_data[x])
-
-    def pgw_data(self):
-        return {x: getattr(self, x) for x in dir(self) if x.startswith("pgw_")}
-
-    def calc_incoming_signature(self, data):
-        """Calculates hash signature based on incoming request data"""
-        signature_string = ""
-        for item in data:
-            signature_string += item
-            signature_string += self.pgw_secret_key
-        return hashlib.sha512(signature_string.encode("utf-8")).hexdigest()
-
-    def on_success(self, transaction):
-        return {}
-
-    def on_failure(self, transaction):
-        return {}
-
-
-def get_payway_class(htpayway_class=None):
-    if htpayway_class is None:
-        htpayway_class = settings.HTPAYWAY_CLASS
-
-    if isinstance(htpayway_class, str):
-        try:
-            return import_string(htpayway_class)
-        except AttributeError as e:
-            raise exceptions.ImproperlyConfigured(e)
-    else:
-        return htpayway_class
-
-
-def begin_transaction(request, pgw_data, htpayway_class=None):
+def begin_transaction(request: HttpRequest, pgw_data, htpayway_class=None):
     """This should be called from your view
     to create Transaction object.
     """
@@ -79,20 +34,30 @@ def begin_transaction(request, pgw_data, htpayway_class=None):
     result.pgw_email = pgw_data.get('pgw_email', ''),
     """
 
-    payway = get_payway_class(htpayway_class)()
-    payway_data = payway.pgw_data()
+    PayWayClass = get_payway_class(htpayway_class)()
+    payway_data = PayWayClass.pgw_data()
+
+    # every property that starts with `pgw_` should
+    # be set as an attribute of a Transaction instance
     for x in payway_data:
         setattr(tx, x, payway_data[x])
 
+    # and then we do the same for the `pgw_data` that was passed in
     for x in pgw_data:
         if x.startswith("pgw_"):
             setattr(tx, x, pgw_data[x])
 
+    # setting success_url and failure_url if they were not passed in
     domain = request.get_host()
+    protocol = request.scheme
     if tx.pgw_success_url is None:
-        tx.pgw_success_url = "http://{}{}".format(domain, reverse("htpayway_success"))
+        success_path = reverse("htpayway:success")
+        tx.pgw_success_url = f"{protocol}://{domain}{success_path}"
     if tx.pgw_failure_url is None:
-        tx.pgw_failure_url = "http://{}{}".format(domain, reverse("htpayway_failure"))
+        failure_path = reverse("htpayway:failure")
+        tx.pgw_failure_url = f"{protocol}://{domain}{failure_path}"
+
+    # amount must be formatted according to the spec
     tx.amount = amount
     tx.pgw_amount = format_amount(amount)
 
@@ -105,3 +70,19 @@ def begin_transaction(request, pgw_data, htpayway_class=None):
 def format_amount(amount):
     a = Decimal(amount).quantize(Decimal("0.01"))
     return str(a).replace(".", "")
+
+
+def render_payway_form(request, transaction_id):
+    transaction = get_object_or_404(
+        Transaction, pk=int(transaction_id), status="created"
+    )
+    payway = get_payway_class()(
+        request=request, transaction=transaction, **transaction.pgw_data()
+    )
+
+    form = PaymentForm(initial=payway.pgw_data())
+    return render(
+        request,
+        "htpayway/payway-form.html",
+        {"form": form, "form_url": payway.pgw_form_url},
+    )

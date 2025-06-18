@@ -2,10 +2,9 @@
 
 {% block content %}
 <p>Transaction initiated</p>
-<form id="payway-authorize-form" name="payway-authorize-form" method="POST" action="{{ form_url }}">
-    {{ form }}
-</form>
+{% include "htpayway/payway-form.html" with form=form form_url=form_url only %}
+
 <script>
-document.forms["payway-authorize-form"].submit();
+  document.forms["payway-authorize-form"].submit();
 </script>
 {% endblock %}

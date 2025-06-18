@@ -1,5 +1,5 @@
 from django.db import models
-from django.contrib.auth.models import User
+from django.conf import settings
 
 import hashlib
 
@@ -23,7 +23,12 @@ class Transaction(models.Model):
     created_on = models.DateTimeField(auto_now_add=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(max_length=10, choices=STATUS)
-    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
 
     pgw_shop_id = models.CharField(max_length=8, blank=True)
     pgw_order_id = models.CharField(max_length=50)
@@ -59,15 +64,11 @@ class Transaction(models.Model):
     class Meta:
         db_table = "htpayway_transactions"
 
-    def __unicode__(self):
-        return "{} {} {} {} {} {:.2f} kn".format(
-            self.pgw_transaction_id,
-            self.pgw_first_name,
-            self.pgw_last_name,
-            self.user,
-            self.created_on,
-            self.amount,
-        )
+    def __str__(self):
+        tid = self.pgw_transaction_id
+        fname = self.pgw_first_name
+        lname = self.pgw_last_name
+        return f"{tid} {fname} {lname} {self.user} {self.created_on} {self.amount:.2f}"
 
     def pgw_data(self):
         return {

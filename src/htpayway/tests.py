@@ -1,20 +1,30 @@
 from django.test import TestCase, RequestFactory
-from django.core import exceptions
 from django.contrib.auth.models import AnonymousUser
 
-from .utils import get_payway_class, begin_transaction, format_amount, PayWay
+from . import PayWay
+from .utils import get_payway_class, begin_transaction, format_amount
 from .models import Transaction
 
 from decimal import Decimal, InvalidOperation
 
 
 class CustomPayWay(PayWay):
-    pgw_shop_id = "123"
-    pgw_secret_key = "secretkey"
     pgw_success_url = "http://localhost:8000/payway/success/"
     pgw_failure_url = "http://localhost:8000/payway/failure/"
     pgw_authorization_type = "0"
     pgw_language = "hr"
+
+    @property
+    def pgw_shop_id(self) -> str:
+        return "123"
+
+    @property
+    def pgw_secret_key(self) -> str:
+        return "secretkey"
+
+    @property
+    def pgw_form_url(self) -> str:
+        return ""
 
 
 class TestImports(TestCase):

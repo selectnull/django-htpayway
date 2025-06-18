@@ -1,4 +1,4 @@
-from django.shortcuts import render_to_response, RequestContext, get_object_or_404
+from django.shortcuts import render, get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponse, Http404
 
@@ -18,8 +18,8 @@ def begin(request, transaction_id):
     )
 
     form = PaymentForm(initial=payway.pgw_data())
-    return render_to_response(
-        "htpayway/begin.html", {"form": form, "form_url": payway.form_url}
+    return render(
+        request, "htpayway/begin.html", {"form": form, "form_url": payway.pgw_form_url}
     )
 
 
@@ -60,9 +60,10 @@ def success(request):
                 transaction.pgw_trace_ref = pgw_trace_ref
                 transaction.pgw_installments = pgw_installments
                 transaction.pgw_card_type_id = pgw_card_type_id
-                callback = True
                 transaction.response_signature_valid = True
                 transaction.status = "succeeded"
+
+                callback = True
             else:
                 transaction.response_signature_valid = False
 
@@ -73,9 +74,8 @@ def success(request):
                 result = payway.on_success(transaction)
                 if isinstance(result, HttpResponse):
                     return result
-        return render_to_response(
-            "htpayway/success.html", result, context_instance=RequestContext(request)
-        )
+            return render(request, "htpayway/success.html", result)
+        raise Http404
     else:
         raise Http404
 
@@ -118,8 +118,6 @@ def failure(request):
                 result = payway.on_failure(transaction)
                 if isinstance(result, HttpResponse):
                     return result
-        return render_to_response(
-            "htpayway/failure.html", result, context_instance=RequestContext(request)
-        )
+        return render(request, "htpayway/failure.html", result)
     else:
         raise Http404
