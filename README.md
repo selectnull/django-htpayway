@@ -90,6 +90,23 @@ def start_payment(request, attempt):
 
 Call this helper from your checkout view. The `begin` page submits the signed form to PayWay. Use a distinct `pgw_order_id` for each new payment attempt, even if a customer retries payment for the same order.
 
+## Development: run the tests
+
+From the root of your `django-htpayway` clone, use [uv](https://docs.astral.sh/uv/) to install the locked development dependencies and run the package tests with the bundled Django project:
+
+```sh
+uv sync --locked
+uv run python test_project/manage.py test htpayway
+```
+
+To run just the callback tests and see each test name:
+
+```sh
+uv run python test_project/manage.py test htpayway.test_callbacks --verbosity 2
+```
+
+No PayWay account, merchant credentials, or manual migrations are needed. Django creates and discards a test database. The bundled project uses SQLite, so the concurrent callback test is skipped: it requires row-level locking. To exercise that test, run the same suite with Django settings pointing to a development PostgreSQL database and a role allowed to create test databases.
+
 ## Callback behavior
 
 A verified first return records the result and runs the hook in one database transaction. If the hook raises, database changes roll back. Schedule side effects such as confirmation emails with `django.db.transaction.on_commit()`. On databases that support row locks, concurrent returns for the same attempt are serialized.
