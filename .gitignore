@@ -3,3 +3,4 @@
 /dist/
 /django_htpayway.egg-info/
 /.venv
+/test_project/db.sqlite3
