@@ -1,12 +1,15 @@
+from hmac import compare_digest
+
+from django.db import transaction
+from django.http import HttpResponse
 from django.shortcuts import render, get_object_or_404
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
-from django.http import HttpResponse, Http404
+from django.views.decorators.http import require_POST
 
 from .models import Transaction
 from .forms import SuccessForm, FailureForm, PaymentForm
 from .utils import get_payway_class
-
-import datetime
 
 
 def begin(request, transaction_id):
@@ -23,101 +26,80 @@ def begin(request, transaction_id):
     )
 
 
+# Signature field order is defined by the gateway protocol.
+SUCCESS_FIELDS = (
+    "pgw_trace_ref",
+    "pgw_transaction_id",
+    "pgw_order_id",
+    "pgw_amount",
+    "pgw_installments",
+    "pgw_card_type_id",
+)
+FAILURE_FIELDS = ("pgw_result_code", "pgw_trace_ref", "pgw_order_id")
+
+
 @csrf_exempt
+@require_POST
 def success(request):
-    if request.method == "POST":
-        now = datetime.datetime.now()
-        form = SuccessForm(request.POST)
-        callback = False
-        result = {}
-        if form.is_valid():
-            payway = get_payway_class()()
-            pgw_order_id = form.cleaned_data["pgw_order_id"]
-            transaction = Transaction.objects.get(
-                pgw_order_id=pgw_order_id, status="created"
-            )
-
-            # extract data from response
-            pgw_trace_ref = form.cleaned_data["pgw_trace_ref"]
-            pgw_transaction_id = form.cleaned_data["pgw_transaction_id"]
-            pgw_amount = form.cleaned_data["pgw_amount"]
-            pgw_installments = form.cleaned_data["pgw_installments"]
-            pgw_card_type_id = form.cleaned_data["pgw_card_type_id"]
-
-            signature = payway.calc_incoming_signature(
-                [
-                    pgw_trace_ref,
-                    pgw_transaction_id,
-                    pgw_order_id,
-                    pgw_amount,
-                    pgw_installments,
-                    pgw_card_type_id,
-                ]
-            )
-
-            if signature == form.cleaned_data["pgw_signature"]:
-                transaction.pgw_transaction_id = pgw_transaction_id
-                transaction.pgw_trace_ref = pgw_trace_ref
-                transaction.pgw_installments = pgw_installments
-                transaction.pgw_card_type_id = pgw_card_type_id
-                transaction.response_signature_valid = True
-                transaction.status = "succeeded"
-
-                callback = True
-            else:
-                transaction.response_signature_valid = False
-
-            transaction.response_received_on = now
-            transaction.save()
-
-            if callback:
-                result = payway.on_success(transaction)
-                if isinstance(result, HttpResponse):
-                    return result
-            return render(request, "htpayway/success.html", result)
-        raise Http404
-    else:
-        raise Http404
+    return _callback(request, SuccessForm(request.POST), SUCCESS_FIELDS, "succeeded")
 
 
 @csrf_exempt
+@require_POST
 def failure(request):
-    if request.method == "POST":
-        now = datetime.datetime.now()
-        form = FailureForm(request.POST)
-        callback = False
-        result = {}
-        if form.is_valid():
-            payway = get_payway_class()()
-            pgw_order_id = form.cleaned_data["pgw_order_id"]
-            transaction = Transaction.objects.get(
-                pgw_order_id=pgw_order_id, status="created"
-            )
+    return _callback(request, FailureForm(request.POST), FAILURE_FIELDS, "failed")
 
-            # extract data from response
-            pgw_result_code = form.cleaned_data["pgw_result_code"]
-            pgw_trace_ref = form.cleaned_data["pgw_trace_ref"]
-            pgw_signature = payway.calc_incoming_signature(
-                [pgw_result_code, pgw_trace_ref, pgw_order_id]
-            )
 
-            if pgw_signature == form.cleaned_data["pgw_signature"]:
-                transaction.pgw_result_code = pgw_result_code
-                transaction.pgw_trace_ref = pgw_trace_ref
-                callback = True
-                transaction.response_signature_valid = True
-                transaction.status = "failed"
-            else:
-                transaction.response_signature_valid = False
+def _callback(request, form, fields, status):
+    if not form.is_valid():
+        return HttpResponse(status=400)
+    data = form.cleaned_data
+    if any(
+        len(data[key]) > Transaction._meta.get_field(key).max_length for key in fields
+    ):
+        return HttpResponse(status=400)
 
-            transaction.pgw_signature = form.cleaned_data["pgw_signature"]
-            transaction.response_received_on = now
-            transaction.save()
+    payway = get_payway_class()()
+    expected = payway.calc_incoming_signature([data[key] for key in fields])
+    if not compare_digest(expected.encode(), data["pgw_signature"].encode()):
+        return HttpResponse(status=403)
 
-            if callback:
-                result = payway.on_failure(transaction)
-                if isinstance(result, HttpResponse):
-                    return result
-        return render(request, "htpayway/failure.html", result)
-    else:
-        raise Http404
+    result = None
+    succeeded = status == "succeeded"
+    with transaction.atomic():
+        attempts = list(
+            Transaction.objects.select_for_update()
+            .filter(pgw_order_id=data["pgw_order_id"])
+            .order_by("pk")
+        )
+        if not attempts:
+            return HttpResponse(status=404)
+        if succeeded:
+            attempts = [tx for tx in attempts if tx.pgw_amount == data["pgw_amount"]]
+
+        repeats = [
+            tx
+            for tx in attempts
+            if tx.status == status
+            and tx.response_signature_valid
+            and all(getattr(tx, key) == data[key] for key in fields)
+        ]
+        if not repeats and len(attempts) == 1 and attempts[0].status == "created":
+            tx = attempts[0]
+            for key in fields:
+                setattr(tx, key, data[key])
+            if not succeeded:
+                tx.pgw_signature = data["pgw_signature"]  # historical failure record
+            tx.response_signature_valid = True
+            tx.response_received_on = timezone.now()
+            tx.status = status
+            tx.save()
+            result = payway.on_success(tx) if succeeded else payway.on_failure(tx)
+        elif len(repeats) != 1:
+            # Conflicting result, amount mismatch, or no unambiguous attempt.
+            return HttpResponse(status=409)
+
+    if isinstance(result, HttpResponse):
+        return result
+    template = "htpayway/success.html" if succeeded else "htpayway/failure.html"
+    return render(request, template, result)
