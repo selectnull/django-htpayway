@@ -1,6 +1,6 @@
 [project]
 name = "django-htpayway"
-version = "1.0.0"
+version = "1.1.0"
 description = "A Django integration for HT PayWay payment gateway."
 readme = "README.md"
 authors = [
