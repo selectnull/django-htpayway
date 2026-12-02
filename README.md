@@ -4,7 +4,7 @@ Accept payments through [HT PayWay](https://poslovni.ht.hr/payway) in a Django s
 
 ## Install
 
-In an existing Django project running Python 3.12 or newer:
+In an existing project using Python 3.12+ and Django 5.2+:
 
 ```sh
 python -m pip install django-htpayway
